@@ -281,3 +281,78 @@ def test_sort_and_trim_coerces_numpy_score(mock_searcher):
 
     assert isinstance(result[0].metadata.relativity, float)
     assert result[0].metadata.relativity == 0.9
+
+
+class TestKunpengOptGateSortAndTrim:
+    """Sort-and-trim gate: _sort_and_trim picks between the shallow-copy fast path
+    (switch on) and the full rebuild (switch off).
+
+    The existing _sort_and_trim tests run with the switch defaulting to
+    off, covering the rebuild path; these add the fast path with the
+    switch on and assert both paths produce identical output.
+    """
+
+    def test_gate_on_hot_path_matches_rebuild_reference(self, mock_searcher, monkeypatch):
+        """Switch on: Searched-type candidates get their score via a model_copy shallow copy, matching the rebuild output."""
+        monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda: True)
+        inputs = [
+            make_searched_item("m-high", 0.9),
+            make_searched_item("m-mid", 0.8),
+            make_searched_item("m-low", 0.7),
+        ]
+        input_items = {item.id: item for item, _ in inputs}
+
+        result = mock_searcher._sort_and_trim(inputs, top_k=2)
+
+        assert [item.memory for item in result] == ["m-high", "m-mid"]
+        for item, score in zip(result, [0.9, 0.8], strict=True):
+            assert item is not input_items[item.id]
+            assert item.metadata.relativity == score
+            assert isinstance(item.metadata.relativity, float)
+            assert item.to_dict() == rebuild_like_before(input_items[item.id], score).to_dict()
+        assert input_items[result[0].id].metadata.relativity == 0.5
+
+    def test_gate_on_cold_path_type_upgrade_still_rebuilds(self, mock_searcher, monkeypatch):
+        """Switch on: non-Searched metadata still goes through the full rebuild (type upgrade)."""
+        monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda: True)
+        original = make_item("graph-mem", 0.8)
+
+        result = mock_searcher._sort_and_trim([original], top_k=2)
+
+        rebuilt = result[0]
+        assert rebuilt is not original[0]
+        assert isinstance(rebuilt.metadata, SearchedTreeNodeTextualMemoryMetadata)
+        assert rebuilt.metadata.relativity == 0.8
+        assert rebuilt.to_dict() == rebuild_like_before(original[0], 0.8).to_dict()
+
+    def test_gate_on_off_outputs_identical(self, mock_searcher, monkeypatch):
+        """Both switch states produce item-identical output for the same
+        input (mixed types and numpy scores).
+
+        Inputs are rebuilt each round (random uuids/timestamps) and
+        compared via a stable projection: text, final score, metadata type.
+        """
+
+        def run(enabled: bool):
+            monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda e=enabled: e)
+            inputs = [
+                make_searched_item("hot-1", 0.6),
+                make_item("cold-1", 0.95),
+                make_searched_item("hot-2", float(np.float32(0.7))),
+                make_searched_item("zero", 0.001),
+            ]
+            return mock_searcher._sort_and_trim(inputs, top_k=4, plugin=True)
+
+        def project(items):
+            """Stable projection: text, final score, metadata type (random ids and timestamps stripped)."""
+            return [
+                (i.memory, float(i.metadata.relativity), type(i.metadata).__name__) for i in items
+            ]
+
+        on_result = run(True)
+        off_result = run(False)
+
+        assert project(on_result) == project(off_result)
+        # plugin mode filters candidates with round(score, 2) == 0: zero(0.001) is filtered out.
+        assert len(on_result) == 3
+        assert [i.memory for i in on_result] == ["cold-1", "hot-2", "hot-1"]

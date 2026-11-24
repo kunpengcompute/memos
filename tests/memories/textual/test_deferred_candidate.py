@@ -45,7 +45,9 @@ def test_public_recall_materializes_legacy_nested_metadata(retriever, mixed):
     assert [item.metadata.memory_type for item in results] == ["SkillMemory", "UserMemory"]
 
 
-def test_plugin_search_materializes_only_subgroup_survivors(retriever):
+def test_plugin_search_materializes_only_subgroup_survivors(retriever, monkeypatch):
+    """Switch on: plugin retrieval materializes only the final survivors."""
+    monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda: True)
     searcher = Searcher.__new__(Searcher)
     searcher.graph_retriever = retriever
     searcher.tokenizer = None
@@ -67,3 +69,30 @@ def test_plugin_search_materializes_only_subgroup_survivors(retriever):
     assert score == 0.7
     build.assert_called_once()
     assert build.call_args.args[0]["memory"] == "first"
+
+
+def test_plugin_search_gate_off_materializes_all_candidates(retriever, monkeypatch):
+    """Switch off: recall candidates are all materialized up front, then the subgroup is selected."""
+    monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda: False)
+    searcher = Searcher.__new__(Searcher)
+    searcher.graph_retriever = retriever
+    searcher.tokenizer = None
+    searcher.embedder = Mock()
+    searcher.embedder.embed.return_value = [[0.1], [0.2]]
+    searcher.reranker = Mock()
+    searcher.reranker.rerank.side_effect = lambda **kw: [(kw["graph_results"][0], 0.7)]
+
+    with (
+        patch.object(TextualMemoryItem, "from_dict", wraps=TextualMemoryItem.from_dict) as build,
+        patch(
+            "memos.memories.textual.tree_text_memory.retrieve.searcher.find_best_unrelated_subgroup",
+            return_value=([0], None),
+        ),
+    ):
+        [(result, score)] = searcher._retrieve_simple("sample", top_k=1)
+
+    assert result.metadata.memory_type == "SkillMemory"
+    assert score == 0.7
+    # Both recall candidates are materialized before subgroup selection.
+    assert build.call_count == 2
+    assert [call.args[0]["memory"] for call in build.call_args_list] == ["first", "second"]

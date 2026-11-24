@@ -298,3 +298,50 @@ def test_running_max_bit_identical():
                 assert actual == expected, f"cand={cand}: {actual} != {expected}"
         selected.append(idx)
         np.maximum(running_max, matrix[:, idx], out=running_max)
+
+
+class TestKunpengOptGate:
+    """MMR dedup gate: dispatches between the fallback path (switch
+    off) and the optimized path (switch on).
+
+    The existing equivalence tests run with the switch defaulting to
+    off, covering the fallback full-rescan path; these add the optimized
+    path with the switch on and assert both paths produce identical
+    output.
+    """
+
+    def test_gate_on_off_paths_agree_with_reference(self, monkeypatch):
+        """Both switch states produce output identical to the reference implementation."""
+        for seed in (1, 2, 3):
+            results = build_results(seed)
+            expected = _reference_mmr_dedup(copy.deepcopy(results), 3, 6)
+
+            monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda: True)
+            actual_on = make_handler()._mmr_dedup_text_memories(copy.deepcopy(results), 3, 6)
+
+            monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda: False)
+            actual_off = make_handler()._mmr_dedup_text_memories(copy.deepcopy(results), 3, 6)
+
+            assert_same_selection(actual_on, expected)
+            assert_same_selection(actual_off, expected)
+
+    def test_gate_on_heavy_text_comparison_path(self, monkeypatch):
+        """Switch on: the all-identical-embeddings scenario (heavy text-comparison path) matches the reference."""
+        rng = random.Random(42)
+        emb = random_unit_vec(rng)
+        base_text = "the project deadline is next friday and we must deliver"
+        text_buckets = [
+            {
+                "memories": [
+                    make_mem(base_text if i == 0 else base_text + f" v{i}", 0.9 - i * 0.01, emb[:])
+                    for i in range(8)
+                ]
+            }
+        ]
+        results = {"text_mem": text_buckets, "pref_mem": []}
+        expected = _reference_mmr_dedup(copy.deepcopy(results), 3, 6)
+
+        monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda: True)
+        actual = make_handler()._mmr_dedup_text_memories(copy.deepcopy(results), 3, 6)
+
+        assert_same_selection(actual, expected)

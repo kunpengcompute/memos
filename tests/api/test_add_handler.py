@@ -137,3 +137,55 @@ class TestHandleAddMemoriesRouting:
         assert response.data == ["added"]
         add_handler.cube_view.add_memories.assert_called_once()
         add_handler.cube_view.feedback_memories.assert_not_called()
+
+
+class TestKunpengOptGate:
+    """Feedback validator gate: schema rebuilt per request vs built once."""
+
+    @staticmethod
+    def _feedback_req():
+        return APIADDRequest(
+            user_id="u1",
+            is_feedback=True,
+            chat_history=[{"role": "assistant", "content": "prior answer"}],
+            messages=[{"role": "user", "content": "please fix that memory"}],
+        )
+
+    @staticmethod
+    def _count_validator_builds(monkeypatch):
+        """Count validators newly built via validate_call within a request."""
+        import memos.api.handlers.add_handler as add_handler_module
+
+        build_names = []
+        real = add_handler_module.validate_call
+
+        def counting(fn):
+            build_names.append(fn.__name__)
+            return real(fn)
+
+        monkeypatch.setattr(add_handler_module, "validate_call", counting)
+        return build_names
+
+    def test_gate_off_rebuilds_validator_per_request(self, add_handler, monkeypatch):
+        """Switch off: every feedback add redefines the validator."""
+        build_names = self._count_validator_builds(monkeypatch)
+        monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda: False)
+        add_handler.cube_view.feedback_memories.return_value = {"records": ["r1"]}
+
+        add_handler.handle_add_memories(self._feedback_req())
+        add_handler.handle_add_memories(self._feedback_req())
+
+        assert build_names.count("_check_messages_local") == 2
+        assert add_handler.cube_view.feedback_memories.call_count == 2
+
+    def test_gate_on_reuses_module_validator(self, add_handler, monkeypatch):
+        """Switch on: the module-level validator is reused; no schema is built within the request."""
+        build_names = self._count_validator_builds(monkeypatch)
+        monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda: True)
+        add_handler.cube_view.feedback_memories.return_value = {"records": ["r1"]}
+
+        add_handler.handle_add_memories(self._feedback_req())
+        add_handler.handle_add_memories(self._feedback_req())
+
+        assert build_names == []
+        assert add_handler.cube_view.feedback_memories.call_count == 2

@@ -7,6 +7,7 @@ using dependency injection for better modularity and testability.
 
 from pydantic import validate_call
 
+from memos import _kunpeng_opt
 from memos.api.handlers.base_handler import BaseHandler, HandlerDependencies
 from memos.api.product_models import APIADDRequest, APIFeedbackRequest, MemoryResponse
 from memos.memories.textual.item import (
@@ -77,7 +78,18 @@ class AddHandler(BaseHandler):
         if add_req.is_feedback:
             try:
                 messages = add_req.messages
-                _check_messages(messages)
+                if _kunpeng_opt.enabled():
+                    # Switch on: reuse the module-level validator
+                    # built once at import; no per-request schema rebuild.
+                    _check_messages(messages)
+                else:
+                    # Switch off: rebuild the validator per request
+                    # (original behavior). AMD/x86 always take this path.
+                    @validate_call
+                    def _check_messages_local(messages: MessageList) -> None:
+                        pass
+
+                    _check_messages_local(messages)
 
                 chat_history = add_req.chat_history if add_req.chat_history else []
                 concatenate_chat = chat_history + messages
