@@ -51,7 +51,7 @@ import sys
 import tomllib
 
 assert sys.version_info >= (3, 10), 'CI image requires Python >= 3.10'
-required = ('poetry_core', 'pytest', 'pytest_asyncio', 'pytest_cov')
+required = ('poetry.core', 'pytest', 'pytest_asyncio', 'pytest_cov')
 missing = [name for name in required if importlib.util.find_spec(name) is None]
 assert not missing, f'CI venv missing build/test deps: {missing}'
 print('Python:', sys.executable, sys.version.split()[0])
