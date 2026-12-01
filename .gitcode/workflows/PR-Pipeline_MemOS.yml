@@ -133,7 +133,6 @@ stages:
               project-name: "boostkit"
 
       pre-commit: # skipped when .pre-commit-config.yaml is absent
-        needs: [ Detect_file_changes ]
         if: ${{ jobs.Detect_file_changes.outputs.has_precommit == 'true' }}
         runs-on: [ self-hosted, os=euler, arch=arm64, type=pr, flavor=medium ]
         container:

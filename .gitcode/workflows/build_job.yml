@@ -27,6 +27,8 @@ jobs:
         with:
           allow-unsafe-pr-checkout: true
           ref: refs/merge-requests/${{ inputs.pr_id }}/merge
+      - name: Configure GitHub proxy
+        run: git config --global url."http://git-cdn-service.git-cdn.svc.cluster.local:8000/".insteadOf "https://github.com/"
       - name: build_compile
         run: |-
           if [ -f .gitcode/scripts/ci_build.sh ]; then
