@@ -73,7 +73,8 @@ import memos
 
 root, reports = map(Path, sys.argv[1:])
 assert Path(memos.__file__).resolve().parent == root / 'src' / 'memos'
-wheels = sorted((reports / 'wheels').glob('memos-*.whl'), key=lambda p: p.stat().st_mtime)
+# The distribution name is MemoryOS, so poetry-core emits memoryos-*.whl.
+wheels = sorted((reports / 'wheels').glob('*.whl'), key=lambda p: p.stat().st_mtime)
 assert wheels, 'no MemOS wheel produced'
 with zipfile.ZipFile(wheels[-1]) as wheel:
     names = wheel.namelist()
