@@ -44,11 +44,16 @@ fi
 # Ensure the build backend and test toolchain exist. The CI image pre-warms
 # them into /opt/memos-venv; reinstall when running outside that image.
 uv pip install --python "$PYTHON" --quiet \
-    "poetry-core>=1.9" "pytest>=8.3" "pytest-asyncio>=0.23" "pytest-cov>=6.1" "pytest-xdist>=3.6"
+    "poetry-core>=1.9" "pytest>=8.3" "pytest-asyncio>=0.23" "pytest-cov>=6.1" "pytest-xdist>=3.6" \
+    "tomli>=2; python_version < '3.11'"
 "$PYTHON" - <<'PY'
 import importlib.util
 import sys
-import tomllib
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10, still supported by pyproject
+    import tomli as tomllib
 
 assert sys.version_info >= (3, 10), 'CI image requires Python >= 3.10'
 required = ('poetry.core', 'pytest', 'pytest_asyncio', 'pytest_cov')
