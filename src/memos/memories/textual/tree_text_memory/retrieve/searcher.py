@@ -5,6 +5,7 @@ import traceback
 
 from concurrent.futures import as_completed
 
+from memos import _kunpeng_opt
 from memos.context.context import ContextThreadPoolExecutor
 from memos.embedders.factory import OllamaEmbedder
 from memos.graph_dbs.factory import Neo4jGraphDB
@@ -1115,15 +1116,38 @@ class Searcher:
         logger.info(f"[SIMPLESEARCH] Query words: {query_words}")
         query_embeddings = self.embedder.embed(query_words)
 
-        items = self.graph_retriever.retrieve_from_mixed(
-            top_k=top_k * 2,
-            memory_scope=None,
-            query_embedding=query_embeddings,
-            search_filter=search_filter,
-            user_name=user_name,
-        )
-        logger.info(f"[SIMPLESEARCH] Items count: {len(items)}")
-        documents = [getattr(item, "memory", "") for item in items]
+        # Note: calling retrieve_from_mixed(memory_scope=None) here would
+        # raise ValueError (None scope is unsupported), leaving the plugin
+        # retrieval path unusable through that entry. Routing through
+        # _vector_recall_nodes / _vector_recall instead is a crash fix
+        # kept in both gated paths; the gate only controls whether
+        # candidate materialization is deferred.
+        if _kunpeng_opt.enabled():
+            # Switch on: recall returns raw node dicts; only the
+            # final survivors are constructed into TextualMemoryItems,
+            # non-surviving candidates skip pydantic validation.
+            candidate_nodes = self.graph_retriever._vector_recall_nodes(
+                top_k=top_k * 2,
+                memory_scope=None,
+                query_embedding=query_embeddings,
+                search_filter=search_filter,
+                user_name=user_name,
+            )
+            logger.info(f"[SIMPLESEARCH] Items count: {len(candidate_nodes)}")
+            documents = [node["memory"] for node in candidate_nodes]
+        else:
+            # Switch off: recall results are materialized into
+            # TextualMemoryItems up front (every candidate is validated),
+            # then deduplicated.
+            items = self.graph_retriever._vector_recall(
+                top_k=top_k * 2,
+                memory_scope=None,
+                query_embedding=query_embeddings,
+                search_filter=search_filter,
+                user_name=user_name,
+            )
+            logger.info(f"[SIMPLESEARCH] Items count: {len(items)}")
+            documents = [getattr(item, "memory", "") for item in items]
         if not documents:
             return []
         documents_embeddings = self.embedder.embed(documents)
@@ -1132,7 +1156,17 @@ class Searcher:
             return []
         similarity_matrix = cosine_similarity_matrix(documents_embeddings)
         selected_indices, _ = find_best_unrelated_subgroup(documents, similarity_matrix)
-        selected_items = [items[i] for i in selected_indices]
+        if _kunpeng_opt.enabled():
+            rerank = bool(kwargs.get("rerank", True))
+            if not rerank or self.reranker is None:
+                # Truncate early when no reranker is configured, to avoid
+                # materializing candidates that would be discarded.
+                selected_indices = selected_indices[:top_k]
+            selected_items = [
+                TextualMemoryItem.from_dict(candidate_nodes[i]) for i in selected_indices
+            ]
+        else:
+            selected_items = [items[i] for i in selected_indices]
         logger.info(
             f"[SIMPLESEARCH] after unrelated subgroup selection items count: {len(selected_items)}"
         )
@@ -1167,7 +1201,16 @@ class Searcher:
         include_preference_memory=False,
         pref_mem_top_k=6,
     ):
-        """Sort results by score and trim to top_k"""
+        """Sort results by score and trim to top_k.
+
+        Note:
+            Never mutates the input items. When the kunpeng switch is on,
+            items already carrying
+            ``SearchedTreeNodeTextualMemoryMetadata`` get the final score
+            written via a ``model_copy`` shallow copy (no revalidation);
+            all other cases rebuild the metadata unconditionally via
+            ``model_dump``.
+        """
         final_items = []
         if search_tool_memory:
             tool_schema_results = [
@@ -1268,15 +1311,31 @@ class Searcher:
         for item, score in sorted_results:
             if plugin and round(score, 2) == 0.00:
                 continue
-            meta_data = item.metadata.model_dump()
-            meta_data["relativity"] = score
-            final_items.append(
-                TextualMemoryItem(
-                    id=item.id,
-                    memory=item.memory,
-                    metadata=SearchedTreeNodeTextualMemoryMetadata(**meta_data),
+            metadata = item.metadata
+            if _kunpeng_opt.enabled() and isinstance(
+                metadata, SearchedTreeNodeTextualMemoryMetadata
+            ):
+                # Switch on: item already carries Searched metadata
+                # → write the final score via a shallow copy (no
+                # revalidation), matching the rebuild path's float()
+                # coercion for relativity. When the switch is off, the
+                # rebuild path below runs unconditionally.
+                metadata = metadata.model_copy(update={"relativity": float(score)})
+                final_items.append(item.model_copy(update={"metadata": metadata}))
+            else:
+                # Fallback: full ``model_dump`` rebuild (relativity
+                # coercion + full revalidation). Type upgrades (e.g.
+                # graph/bm25 results without relativity) go through
+                # this path in both modes.
+                meta_data = metadata.model_dump()
+                meta_data["relativity"] = score
+                final_items.append(
+                    TextualMemoryItem(
+                        id=item.id,
+                        memory=item.memory,
+                        metadata=SearchedTreeNodeTextualMemoryMetadata(**meta_data),
+                    )
                 )
-            )
         return final_items
 
     @timed

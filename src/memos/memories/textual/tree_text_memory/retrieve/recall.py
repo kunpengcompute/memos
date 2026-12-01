@@ -379,6 +379,33 @@ class GraphMemoryRetriever:
         search_priority: dict | None = None,
         user_name: str | None = None,
     ) -> list[TextualMemoryItem]:
+        return [
+            TextualMemoryItem.from_dict(node)
+            for node in self._vector_recall_nodes(
+                query_embedding=query_embedding,
+                memory_scope=memory_scope,
+                top_k=top_k,
+                max_num=max_num,
+                status=status,
+                cube_name=cube_name,
+                search_filter=search_filter,
+                search_priority=search_priority,
+                user_name=user_name,
+            )
+        ]
+
+    def _vector_recall_nodes(
+        self,
+        query_embedding: list[list[float]],
+        memory_scope: str,
+        top_k: int = 20,
+        max_num: int = 20,
+        status: str = "activated",
+        cube_name: str | None = None,
+        search_filter: dict | None = None,
+        search_priority: dict | None = None,
+        user_name: str | None = None,
+    ) -> list[dict]:
         """
         Perform vector-based similarity retrieval using query embedding.
         # TODO: tackle with post-filter and pre-filter(5.18+) better.
@@ -477,7 +504,7 @@ class GraphMemoryRetriever:
                 hit.get("memory") is not None and hit.get("memory_type") is not None
                 for hit in lightweight_hits
             ):
-                return [self._memory_item_from_vector_hit(hit) for hit in lightweight_hits]
+                return [self._node_from_vector_hit(hit) for hit in lightweight_hits]
             logger.warning(
                 "Lightweight vector search returned incomplete fields; falling back to get_nodes"
             )
@@ -513,23 +540,17 @@ class GraphMemoryRetriever:
                 node["metadata"]["relativity"] = id_to_hit.get(rid, {}).get("score", 0.0)
                 ordered_nodes.append(node)
 
-        return [TextualMemoryItem.from_dict(n) for n in ordered_nodes]
+        return ordered_nodes
 
     @staticmethod
-    def _memory_item_from_vector_hit(hit: dict) -> TextualMemoryItem:
+    def _node_from_vector_hit(hit: dict) -> dict:
         metadata = {
             key: value
             for key, value in hit.items()
             if key not in {"id", "memory", "score"} and value is not None
         }
         metadata["relativity"] = hit.get("score", 0.0)
-        return TextualMemoryItem.from_dict(
-            {
-                "id": hit["id"],
-                "memory": hit["memory"],
-                "metadata": metadata,
-            }
-        )
+        return {"id": hit["id"], "memory": hit["memory"], "metadata": metadata}
 
     def _bm25_recall(
         self,

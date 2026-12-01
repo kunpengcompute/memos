@@ -7,6 +7,7 @@ using dependency injection for better modularity and testability.
 
 from pydantic import validate_call
 
+from memos import _kunpeng_opt
 from memos.api.handlers.base_handler import BaseHandler, HandlerDependencies
 from memos.api.product_models import APIADDRequest, APIFeedbackRequest, MemoryResponse
 from memos.memories.textual.item import (
@@ -17,6 +18,15 @@ from memos.multi_mem_cube.single_cube import SingleCubeView
 from memos.multi_mem_cube.views import MemCubeView
 from memos.plugins.hooks import hookable
 from memos.types import MessageList
+
+
+# Module-level on purpose: ``@validate_call`` builds the pydantic schema for
+# the OpenAI message union at decoration time. Keeping this definition at
+# module scope means the schema is built once at import instead of once per
+# add request.
+@validate_call
+def _check_messages(messages: MessageList) -> None:
+    pass
 
 
 class AddHandler(BaseHandler):
@@ -65,14 +75,21 @@ class AddHandler(BaseHandler):
 
         cube_view = self._build_cube_view(add_req)
 
-        @validate_call
-        def _check_messages(messages: MessageList) -> None:
-            pass
-
         if add_req.is_feedback:
             try:
                 messages = add_req.messages
-                _check_messages(messages)
+                if _kunpeng_opt.enabled():
+                    # Switch on: reuse the module-level validator
+                    # built once at import; no per-request schema rebuild.
+                    _check_messages(messages)
+                else:
+                    # Switch off: rebuild the validator per request
+                    # (original behavior). AMD/x86 always take this path.
+                    @validate_call
+                    def _check_messages_local(messages: MessageList) -> None:
+                        pass
+
+                    _check_messages_local(messages)
 
                 chat_history = add_req.chat_history if add_req.chat_history else []
                 concatenate_chat = chat_history + messages
