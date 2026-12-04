@@ -4,7 +4,7 @@
 
 > 特性说明：[feature_introduction.md](feature_introduction.md)（4 项优化的原理与收益来源）；配套补丁：`patches/MemOS_V2.0.33/kunpeng950-memory-path-optimization.patch`
 
-## 1. 特性简介
+## 特性简介
 
 两套独立验证仓，流程一致，区别在构建架构与绑核方式：
 
@@ -25,11 +25,11 @@
 6. CPU 归因（写入 7 阶段 / 检索 8 阶段）
 7. 生成报告套件
 
-## 2. 部署示例
+## 部署示例
 
-### 2.1 鲲鹏 950（aarch64）套件
+### 鲲鹏 950（aarch64）套件
 
-要求：鲲鹏 950、Linux（`lscpu` / `taskset` / `findmnt`）、Docker（rootful，root 执行；rootless 亦可）、python3 与 python3.11（构建打点用，见 3.1）、至少一个满足 48T96G 的空闲 NUMA 节点、`/dev/shm` 为 tmpfs。首次构建需联网拉基础镜像（`python:3.11.16-slim`）与 pip 依赖；页大小 64KiB 的主机需用 `--qdrant-image` 指定适配 64K 页的 Qdrant 镜像。
+要求：鲲鹏 950、Linux（`lscpu` / `taskset` / `findmnt`）、Docker（rootful，root 执行；rootless 亦可）、python3 与 python3.11（构建打点用，见「执行前准备」）、至少一个满足 48T96G 的空闲 NUMA 节点、`/dev/shm` 为 tmpfs。首次构建需联网拉基础镜像（`python:3.11.16-slim`）与 pip 依赖；页大小 64KiB 的主机需用 `--qdrant-image` 指定适配 64K 页的 Qdrant 镜像。
 
 ```bash
 git clone -b main https://gitcode.com/One/locomo_memos_v2.0.33.git
@@ -39,7 +39,7 @@ cp .env.memos.example .env.memos                           # 填写 answer / jud
 sudo -S bash run_all.sh
 ```
 
-套件不自动冒烟，只想单独验证环境、不跑全量时见 4.1。常用参数：
+套件不自动冒烟，只想单独验证环境、不跑全量时见「冒烟」。常用参数：
 
 | 参数                          | 默认      | 说明                                |
 | --------------------------- | ------- | --------------------------------- |
@@ -52,7 +52,7 @@ sudo -S bash run_all.sh
 
 绑核节点由 `platforms/950.json` 指定（node 5），节点被占用时用 `--node N` 换节点，不要改套件文件（会触发 MANIFEST 校验失败）。
 
-### 2.2 AMD（x86_64）套件
+### AMD（x86_64）套件
 
 要求：x86_64、Docker（普通用户即可）、python3 与 python3.11、可访问 docker.io 与 pip 源、一个 NVMe + XFS 挂载点作为存储根。
 
@@ -65,11 +65,11 @@ cp .env.memos.example .env.memos
 bash run_all.sh --storage-root /mnt/nvme
 ```
 
-配置文件为仓内 `config.env` 与 `.env.memos`（模板分别为 `*.example`，含密钥，均需 `chmod 600`）；`config.env` 残留 `REPLACE_ME` 时 `launch.py` 会报错退出。镜像由 `run_all.sh` 自动调用 `build.sh` 构建，无需单独执行。AMD 必须用 `--storage-root` 指向 NVMe + XFS 目录，否则拒绝运行（仅调试链路时可 `BENCH_STORAGE_RELAX=1` 跳过校验，该轮结果不可用于对比）。运行树与报告都在 `results/<run_id>/`（见 5.3）。
+配置文件为仓内 `config.env` 与 `.env.memos`（模板分别为 `*.example`，含密钥，均需 `chmod 600`）；`config.env` 残留 `REPLACE_ME` 时 `launch.py` 会报错退出。镜像由 `run_all.sh` 自动调用 `build.sh` 构建，无需单独执行。AMD 必须用 `--storage-root` 指向 NVMe + XFS 目录，否则拒绝运行（仅调试链路时可 `BENCH_STORAGE_RELAX=1` 跳过校验，该轮结果不可用于对比）。运行树与报告都在 `results/<run_id>/`（见「报告位置」）。
 
-## 3. 如何配置
+## 如何配置
 
-### 3.1 执行前准备（跑 `run_all.sh` 之前）
+### 执行前准备（跑 run_all.sh 之前）
 
 两套套件都是自包含目录，执行前只需四步。
 
@@ -105,7 +105,7 @@ python3.11 是构建打点步骤的硬性要求（`build.sh` 内断言 `sys.vers
 python3 tools/launch.py --config config.env --platform 950 --version 4opt --preflight-only   # AMD 把 950 换成 amd
 ```
 
-**第 3 步：准备配置文件。** 复制 `config.env.example` → `config.env`、`.env.memos.example` → `.env.memos`（均 `chmod 600`，含密钥且被 `.gitignore` 排除，不会误提交），填写 3.2 的必填项。注意：`#` 注释必须单独成行，`docker --env-file` 不识别行尾注释；值不加引号。
+**第 3 步：准备配置文件。** 复制 `config.env.example` → `config.env`、`.env.memos.example` → `.env.memos`（均 `chmod 600`，含密钥且被 `.gitignore` 排除，不会误提交），填写「必填配置」的必填项。注意：`#` 注释必须单独成行，`docker --env-file` 不识别行尾注释；值不加引号。
 
 **第 4 步：执行入口。**
 
@@ -116,13 +116,13 @@ bash run_all.sh --storage-root /mnt/nvme                  # AMD
 
 首次执行会自动构建镜像（需联网），之后复用已有镜像；改过源码快照或升级了套件，必须重新构建（删除镜像或加 `--no-cache`），否则容器里仍是旧代码。
 
-### 3.2 必填配置
+### 必填配置
 
 两套套件的配置文件必填项一致（6 项，均在 `config.env`，模板中标记为 `REPLACE_ME`，残留时 `launch.py` 拒绝运行）：
 
 | 变量                   | 说明              |
 | -------------------- | --------------- |
-| `OPENAI_API_BASE`    | OpenAI 兼容对话模型地址（记忆抽取 / 分组 / 归档摘要），填到 `/v1` 结尾 |
+| `OPENAI_API_BASE`    | OpenAI 兼容对话模型地址（记忆抽取 / 分组 / 归档摘要），填到 OpenAI 兼容接口的版本路径结尾（按服务方而定，如 Ark 为 `/v3`） |
 | `OPENAI_API_KEY`     | 对话模型密钥          |
 | `MEMRADER_API_BASE`  | 抽取模型地址，可与对话模型相同，但须显式填写 |
 | `MEMRADER_API_KEY`   | 抽取模型密钥          |
@@ -192,13 +192,13 @@ OPENBLAS_NUM_THREADS=1
 MKL_NUM_THREADS=1
 PYTHONHASHSEED=0
 
-# ---------- 优化开关（见 3.5）----------
+# ---------- 优化开关（见「优化开关」）----------
 MEMOS_KUNPENG_OPT=1
 ```
 
-质量阶段（问答与判题）另用 `.env.memos`，必填 `ANSWER_API_KEY` 与 `EVAL_API_KEY`；`ANSWER_MODEL` / `EVAL_MODEL` 默认 `doubao-seed-2-1-lite-260915`，其余项见 3.4。
+质量阶段（问答与判题）另用 `.env.memos`，必填 `ANSWER_API_KEY` 与 `EVAL_API_KEY`；`ANSWER_MODEL` / `EVAL_MODEL` 默认 `doubao-seed-2-1-lite-260915`，其余项见「并发与资源」。
 
-### 3.3 容器规格（48T96G）与绑核（NUMA）
+### 容器规格（48T96G）与绑核（NUMA）
 
 **950：由 `tools/launch.py` 自动完成，不在 `config.env` 里。**
 
@@ -216,18 +216,19 @@ MEMOS_KUNPENG_OPT=1
 
 **校验绑核是否真的生效**：看运行目录的 `results/<run_id>/<write|read>/containers.json`——每个容器的 `cpuset_cpus` / `cpuset_mems` / `memory_bytes` 应与预检一致，`real_affinity` 非空时应等于 `real_cpuset_requested`；`results/<run_id>/host.json` 记录所选节点与写/读 CPU 列表。只看 `docker inspect` 的 `CpusetCpus` 不算证据。
 
-### 3.4 并发与资源
+### 并发与资源
+
+写入与检索的并发由套件固定为串行（`tools/protocol.py`，56 写、304 读，不可配置）；可配置的只有质量阶段并发，均在 `.env.memos`：
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| 写入 / 检索并发 | 1 | 56 写、304 读全部串行 |
 | `LLM_WORKERS`（`.env.memos`） | `8` | 问答与判题并发 |
 | `LLM_TIMEOUT`（`.env.memos`） | `180` | 单次 LLM 请求超时（秒） |
 | `JUDGE_NUM_RUNS`（`.env.memos`） | `1` | 每题判题轮数，参考口径为 3 |
 
 并发调高会放大模型服务排队，时延绝对值变差，但本地阶段指标不受影响；对照测试时两轮必须使用同一组并发、同一 endpoint 与同一把 key。
 
-### 3.5 优化开关
+### 优化开关
 
 配置模板已自动设置 `MEMOS_KUNPENG_OPT=1`（`config.env` 末段）。4 项优化没有子开关，不能单独关闭：
 
@@ -236,9 +237,9 @@ MEMOS_KUNPENG_OPT=1
 - 变量通过 `docker --env-file` 注入容器，修改后需要重新部署容器才会生效；
 - 套件 `verify.json` 的 `version` 固定为 `4opt`，即验证仓默认评测含补丁的镜像；`run_all.sh` 将其透传给 `launch.py` 的 `--version`。
 
-## 4. 如何做性能测试
+## 如何做性能测试
 
-### 4.0 执行流程概览
+### 执行流程概览
 
 `bash run_all.sh`（两套套件同一份脚本）是宿主机的编排，分性能流与质量流两段，不是单条 `docker run`：
 
@@ -248,7 +249,7 @@ MEMOS_KUNPENG_OPT=1
 
 每轮原始数据在 `results/<run_id>/`（两套套件相同），编排日志为 `docker_events.txt`。某一步失败时看对应阶段的日志与 `run.json` 的阶段状态；性能流中断用 `--resume results/<run_id>` 续跑，质量流中断用 `--stage quality --resume results/<run_id>` 只补质量阶段。
 
-### 4.1 冒烟
+### 冒烟
 
 套件不自动冒烟，正式评测前先手动跑一次小子集：
 
@@ -262,7 +263,7 @@ bash run_all.sh --limit 2 --stage perf --storage-root /mnt/nvme
 
 冒烟只写 2 批、读 2 次，不跑问答、判题与报告（冒烟必须加 `--stage perf`，质量阶段要求完整的 304 条检索响应），重点看：容器是否起来、绑核是否生效、检索上下文是否非空、CPU 归因是否产出。
 
-### 4.2 全量
+### 全量
 
 ```bash
 # 950（同一份数据、同一组并发）
@@ -274,15 +275,15 @@ bash run_all.sh --storage-root /mnt/nvme
 
 全量耗时由 LLM 主导（写入 56 批抽取 + 152 题作答与判题），中途不要重启容器或改动配置文件；期间不要在同一 NUMA 节点运行其他负载。轮次结束后确认 `results/<run_id>/run.json` 中各阶段均已完成。
 
-### 4.3 判题
+### 判题
 
-两套套件使用同一份判分逻辑（`scripts/judge.py`），并在流水线内自动执行：
+两套套件使用同一份判题逻辑（`scripts/judge.py`），并在流水线内自动执行：
 
-- 判分模型取 `.env.memos` 的 `EVAL_BASE_URL` / `EVAL_MODEL` / `EVAL_API_KEY`，`temperature=0`，提示词固定为源码内 `scripts/prompts.py`（lenient 版，二分类 `CORRECT` / `WRONG`），并发由 `LLM_WORKERS` 控制（默认 8）；
+- 判题模型取 `.env.memos` 的 `EVAL_BASE_URL` / `EVAL_MODEL` / `EVAL_API_KEY`，`temperature=0`，提示词固定为源码内 `scripts/prompts.py`（lenient 版，二分类 `CORRECT` / `WRONG`），并发由 `LLM_WORKERS` 控制（默认 8）；
 - 每题判 `JUDGE_NUM_RUNS` 轮（默认 1），取轮次均值作为该题得分；
 - 自动跳过 cat5 adversarial 行，只判 cat1~cat4；
 - 判题支持增量：重跑时只补「轮次未全部完成」的题，不会重复判已完成的题；
-- 判分结果（逐题逐轮 `CORRECT` / `WRONG`）写入 `results/<run_id>/judgments.json`，`metrics.py` 据此统计正确率。
+- 判题结果（逐题逐轮 `CORRECT` / `WRONG`）写入 `results/<run_id>/judgments.json`，`metrics.py` 据此统计正确率。
 
 判题失败（模型限流、密钥错误等）时，修复后补跑即可，已完成题目不会重复判：
 
@@ -290,9 +291,9 @@ bash run_all.sh --storage-root /mnt/nvme
 sudo -S bash run_all.sh --stage quality --resume results/<run_id>
 ```
 
-两套套件的顺序都是：整理检索结果（`to_quality_records.py`）→ 作答（`answer.py`）→ 判分（`judge.py`）→ 统计（`metrics.py`）→ 出报告（`report.py`）。
+两套套件的顺序都是：整理检索结果（`to_quality_records.py`）→ 作答（`answer.py`）→ 判题（`judge.py`）→ 统计（`metrics.py`）→ 出报告（`report.py`）。
 
-### 4.4 准确率统计
+### 准确率统计
 
 按 cat1~cat4 统计，总题数 152（199 题 − 47 道 cat5）：
 
@@ -303,9 +304,9 @@ sudo -S bash run_all.sh --stage quality --resume results/<run_id>
 | cat3 open domain | 13 |
 | cat4 single hop  | 70 |
 
-## 5. 指标口径与报告位置
+## 指标口径与报告位置
 
-### 5.1 写入本地 7 组
+### 写入本地 7 组
 
 排除模型调用、Embedding、Qdrant、Neo4j 与 HTTP 耗时，单位 ms/请求，按 `time.thread_time_ns` 累加：
 
@@ -321,7 +322,7 @@ sudo -S bash run_all.sh --stage quality --resume results/<run_id>
 
 含子阶段的分组取包容值，叶子阶段取独占值；明细表每行附作用说明。
 
-### 5.2 检索本地 8 组
+### 检索本地 8 组
 
 | 阶段       | 说明                  |
 | -------- | ------------------- |
@@ -336,7 +337,7 @@ sudo -S bash run_all.sh --stage quality --resume results/<run_id>
 
 8 组均为服务端本地 CPU 时间，不含模型与网络；两轮报告请求数一致（写 56 / 读 304）、阶段口径一致时，数字才可直接对比。
 
-### 5.3 报告位置
+### 报告位置
 
 两套套件的报告位置相同，都在运行目录 `results/<run_id>/`：
 
@@ -356,7 +357,7 @@ results/<run_id>/                          # run_all.sh 末行打印的路径
 
 需要横向对比时，只看「本地写入检索口径对比报告」即可；`requests.jsonl` 里的墙钟时间包含模型与网络，跨轮次不可直接比较。
 
-## 6. 参考结果
+## 参考结果
 
 48T96G 绑核环境（node5，CPU 240-287），写入 56 批、检索 304 次，152 题（`MEMOS_KUNPENG_OPT=1`）：
 
@@ -369,45 +370,137 @@ results/<run_id>/                          # run_all.sh 末行打印的路径
 
 LoCoMo 准确率（152 题、判题 3 轮）：无空检索题。
 
-## 7. 常见问题
+## 常见问题
 
-**Q：设置了 `MEMOS_KUNPENG_OPT=1` 但行为没变？**
+本节汇总 MemOS 2.0.33 评测套件使用过程中的高频问题与解答，适用于评测执行人员在部署、运行、判题遇到异常时快速自查与解决。
 
-开关要求架构为 aarch64/arm64，x86 上恒不生效（阴性对照设计）。在 950 上确认 `uname -m` 为 `aarch64`、取值为受支持真值（`1/true/on/yes/enable(d)`，大小写与空白宽容），且修改 `config.env` 后重新部署了容器。
+### Q1：设置了 MEMOS_KUNPENG_OPT=1 但行为没变怎么办？
 
-**Q：容器起不来或预检失败怎么办？**
+#### 问题 Question
 
-看 `docker_events.txt` 与 `results/<run_id>/*-memos.log`。常见原因是 `config.env` 残留 `REPLACE_ME`、存储类型不符（950 非 tmpfs / AMD 未指定 NVMe + XFS 的 `--storage-root`）、64KiB 页主机未指定 `--qdrant-image`、端口被占用（`--port` 换端口）。
+开关已设置为 1，但读写指标与关闭时一致，优化未生效。
 
-**Q：提示 `Package checksum mismatch` 或 `Container CPU/NUMA mask differs from preflight`？**
+#### 回答 Answer
 
-前者表示套件文件被改动，MANIFEST 校验失败，恢复原文件或运行 `python3 tools/rebuild_manifest.py` 重建清单；后者表示 Docker 实际 cpuset 与预检不一致，或宿主 `taskset` 兜底后仍有进程不在目标 CPU 集合，用 `--node` 换节点后重跑。
+开关仅在 aarch64/arm64 上生效，x86 上恒不生效（阴性对照设计）。请依次确认：
 
-**Q：判分结果大面积缺失？**
+1. `uname -m` 返回 `aarch64`；
+2. 取值为受支持真值（`1/true/on/yes/enable/enabled`，大小写与空白宽容）；
+3. 修改 `config.env` 后已重新部署容器——变量经 `docker --env-file` 注入，容器启动时即固定。
 
-检查 `.env.memos` 的判分模型地址与密钥，以及 `LLM_WORKERS` 是否过高导致限流。判分支持增量，修复后 `--stage quality --resume results/<run_id>` 只补缺的题。
+开关语义详见「优化开关」。
 
-**Q：两轮总时延差很多，是不是优化回退了？**
+### Q2：容器起不来或预检失败怎么办？
 
-先对比「本地写入检索口径对比报告」中的写入 7 组与检索 8 组。墙钟时间受 LLM 排队影响可差很多，本地 CPU 口径才是可比指标。
+#### 问题 Question
 
-**Q：检索 context 为空但接口返回 200？**
+`run_all.sh` 在环境预检或容器启动阶段退出，例如：
 
-先排查外部 Embedding / LLM 服务的账户级限流；逐题检查 `search_results.json` 中 `memories_a` / `memories_b` 为空的题数。评测时使用统一且额度充分的服务，并在评测前后各做一次小规模检索确认 context 非空。
+```
+Fill provider settings in the private configuration file
+AMD requires --storage-root on its NVMe/XFS mount
+```
 
-**Q：为什么要和 AMD 套件一起跑？**
+#### 回答 Answer
 
-鲲鹏优化只在 aarch64 生效，AMD 上实际走原生路径，用于确认同一套脚本、同一份数据在两个架构上的基线与判分口径一致，避免把脚本差异当成优化收益。
+按报错对应处理：
 
-**Q：如何验证开关关闭时与原生一致？**
+- `config.env` 残留 `REPLACE_ME`：补齐「必填配置」的 6 个必填项；
+- 存储类型不符：AMD 用 `--storage-root` 指向 NVMe + XFS 目录；
+- 64KiB 页主机未指定 Qdrant 镜像：用 `--qdrant-image` 指定兼容镜像；
+- 端口被占用：用 `--port` 换端口。
 
-跑 `tests/test_kunpeng_opt.py` 与各优化点的关断等价用例（52 个：新增 48 / 存量 4，随补丁交付），或对同一输入分别在开/关两个状态下检索，比较结果投影（文本、最终分、元数据类型）逐项一致。
+证据看 `docker_events.txt` 与 `results/<run_id>/*-memos.log`，环境要求见「部署示例」。
 
-**Q：报告里的准确率与 LoCoMo 论文口径一致吗？**
+### Q3：提示「Package checksum mismatch」或「Container CPU/NUMA mask differs from preflight」怎么办？
 
-一致使用 cat1~cat4 共 152 题，cat5 adversarial 不参与统计；判分为固定 lenient 提示词，没有 strict 模式，两轮对比时保持同一判题模型与同一 `JUDGE_NUM_RUNS`。
+#### 问题 Question
 
-## 8. 修订记录
+启动前或绑核校验阶段报错：
+
+```
+Package checksum mismatch: <文件>
+Container CPU/NUMA mask differs from preflight
+real binding failed for <进程>
+```
+
+#### 回答 Answer
+
+前者表示套件文件被改动（MANIFEST 校验失败），恢复原文件或重建清单：
+
+```bash
+python3 tools/rebuild_manifest.py
+```
+
+后者表示 Docker 实际 cpuset 与预检不一致，或宿主 `taskset` 兜底后仍有进程不在目标 CPU 集合（多与其他容器争用同一节点），用 `--node N` 换 NUMA 节点后重跑。绑核校验证据见「容器规格（48T96G）与绑核（NUMA）」。
+
+### Q4：判题结果大面积缺失怎么办？
+
+#### 问题 Question
+
+`judgments.json` 中大量题目无结果或判题轮次不全。
+
+#### 回答 Answer
+
+检查 `.env.memos` 的判题模型地址与密钥，以及 `LLM_WORKERS` 是否过高触发模型服务限流。修复后增量补跑，只补缺失的题，已完成题目不会重复判：
+
+```bash
+sudo -S bash run_all.sh --stage quality --resume results/<run_id>
+```
+
+判题流程见「判题」。
+
+### Q5：两轮总时延差很多，是不是优化回退了？
+
+#### 问题 Question
+
+`requests.jsonl` 记录的墙钟时间在两轮之间差异明显。
+
+#### 回答 Answer
+
+墙钟时间包含 LLM 排队与网络耗时，受模型服务波动影响，差异大不代表优化回退。对比「本地写入检索口径对比报告」中的写入 7 组与检索 8 组——本地 CPU 口径不受模型服务影响，才是可比指标。详见「报告位置」。
+
+### Q6：检索 context 为空但接口返回 200 怎么办？
+
+#### 问题 Question
+
+接口返回 200 但 `body.data` 为空，`search_results.json` 中 `memories_a` / `memories_b` 为空。
+
+#### 回答 Answer
+
+先排查外部 Embedding / LLM 服务的账户级限流：超限时上层异常处理不充分，会表现为静默空检索。逐题统计空检索题数，评测使用统一且额度充分的服务，并在评测前后各做一次小规模检索确认 context 非空。空检索题与准确率的关系见「准确率统计」。
+
+### Q7：为什么要和 AMD 套件一起跑？
+
+#### 问题 Question
+
+只在 950 单平台上跑也能得到结果，是否可以省去 AMD 一轮。
+
+#### 回答 Answer
+
+鲲鹏优化只在 aarch64 生效，AMD 上补丁实际走原生路径。两套同跑可确认同一套脚本、同一份数据在两个架构上的基线与判题口径一致，避免把脚本差异当成优化收益。两套套件的定位见「特性简介」。
+
+### Q8：如何验证开关关闭时与原生一致？
+
+#### 问题 Question
+
+需要阴性证据证明开关关闭（或 x86 架构门控）后行为与 v2.0.33 原生完全一致。
+
+#### 回答 Answer
+
+跑 `tests/test_kunpeng_opt.py` 与各优化点的关断等价用例（52 个：新增 48 / 存量 4，随补丁交付）；或对同一输入分别在开/关两个状态下检索，比较结果投影（文本、最终分、元数据类型）逐项一致。
+
+### Q9：报告里的准确率与 LoCoMo 论文口径一致吗？
+
+#### 问题 Question
+
+担心总分与论文公布值不可比。
+
+#### 回答 Answer
+
+一致使用 cat1~cat4 共 152 题，cat5 adversarial 不参与统计；判题为固定 lenient 提示词，没有 strict 模式。两轮对比时保持同一判题模型与同一 `JUDGE_NUM_RUNS`。分类题数见「准确率统计」。
+
+## 修订记录
 
 | 文档版本 | 发布日期 | 修改说明 |
 |---|---|---|
