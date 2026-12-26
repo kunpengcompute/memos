@@ -166,6 +166,41 @@ class TestKunpengOptGate:
         monkeypatch.setattr(add_handler_module, "validate_call", counting)
         return build_names
 
+    @pytest.mark.parametrize(
+        "machine,opt,expected_builds",
+        [("x86_64", "1", 2), ("aarch64", "0", 2), ("aarch64", "1", 0)],
+    )
+    def test_regular_add_validator_gate(
+        self, add_handler, monkeypatch, machine, opt, expected_builds
+    ):
+        """The original handler builds the validator even for non-feedback adds."""
+        monkeypatch.setenv("MEMOS_KUNPENG_OPT", opt)
+        monkeypatch.setattr("memos._kunpeng_opt.platform.machine", lambda: machine)
+        build_names = self._count_validator_builds(monkeypatch)
+        add_handler.cube_view.add_memories.return_value = ["added"]
+
+        for _ in range(2):
+            req = APIADDRequest(user_id="u1", messages=VALID_MESSAGES)
+            assert add_handler.handle_add_memories(req).data == ["added"]
+
+        assert len(build_names) == expected_builds
+        assert add_handler.cube_view.add_memories.call_count == 2
+        add_handler.cube_view.feedback_memories.assert_not_called()
+
+    def test_feedback_validator_build_failure_falls_back(self, add_handler, monkeypatch):
+        monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda: False)
+        monkeypatch.setattr(
+            "memos.api.handlers.add_handler.validate_call",
+            MagicMock(side_effect=ValueError("cannot build validator")),
+        )
+        add_handler.cube_view.add_memories.return_value = ["added"]
+
+        response = add_handler.handle_add_memories(self._feedback_req())
+
+        assert response.data == ["added"]
+        add_handler.cube_view.add_memories.assert_called_once()
+        add_handler.cube_view.feedback_memories.assert_not_called()
+
     def test_gate_off_rebuilds_validator_per_request(self, add_handler, monkeypatch):
         """Switch off: every feedback add redefines the validator."""
         build_names = self._count_validator_builds(monkeypatch)
