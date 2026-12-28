@@ -1,6 +1,6 @@
 # MemOS V2.0.33 鲲鹏 950 记忆读写路径优化（POC）特性说明
 
-本说明介绍 MemOS v2.0.33 在鲲鹏 950 上记忆读写路径的 POC 优化（特性补丁 `kunpeng950-memory-path-optimization.patch`）。优化共 4 项，全部收敛在总开关 `MEMOS_KUNPENG_OPT` 之后、默认关闭，开关关闭时与 v2.0.33 原生行为逐路径一致；开关开启后 950 写入下降 32.4%、检索下降 24.5%（已剔除 LLM / Embedding / 向量库等外部耗时，仅统计本地 CPU）。内容涵盖背景、优化点总览与逐项说明、配置项、优化效果、一致性边界、补丁与测试用例。
+本说明介绍 MemOS v2.0.33 在鲲鹏 950 上记忆读写路径的 POC 优化（特性补丁 `kunpeng950-memory-path-optimization.patch`）。4 项优化由 `MEMOS_KUNPENG_OPT` 控制，默认关闭。历史评测中，开启优化后 950 写入耗时下降 32.4%、检索耗时下降 24.5%（已剔除 LLM / Embedding / 向量库等外部耗时，仅统计本地 CPU）。内容涵盖背景、优化点总览与逐项说明、配置项、优化效果、一致性边界、补丁与测试用例。
 
 > 配套补丁：`patches/MemOS_V2.0.33/kunpeng950-memory-path-optimization.patch`（以 dev_v2.0.33 基线 `b798c0a73181139f171539230ee6fdc791ffaa36` 生成，`git apply --check` 已验证）
 
@@ -25,7 +25,13 @@ MemOS v2.0.33 在鲲鹏 950（aarch64，48T96G 容器化绑核）上的写入与
 
 ### 3.1 写入：反馈消息校验器模块级化
 
-反馈 add 接口的消息校验器原来在 `handle_add_memories` 内部定义并挂 `@validate_call`，其 pydantic schema（覆盖完整 OpenAI 聊天消息联合类型）每请求重建一次，无论反馈分支是否执行。优化将装饰后的校验器提升到模块级，schema 在 import 时构建一次、跨请求复用；开关关闭时回退为每请求重建（原路径），行为一致。
+在 v2.0.33 中，`handle_add_memories` 在判断 `is_feedback` 之前用 `@validate_call` 构建消息校验器。普通写入和反馈写入都会承担构建成本，只有反馈写入会调用校验器检查消息。
+
+补丁按 [PR #9](https://gitcode.com/boostkit/memos/pull/9) 的逻辑，在判断 `is_feedback` 之前选择校验器。
+
+- ARM64 显式开启优化时，复用模块导入时构建的校验器，请求内不再重建。
+- ARM64 关闭优化时，以及在 x86 上，每次写入都重新构建一次局部校验器。
+- 反馈请求构建或调用校验器失败时，记录警告并回退到普通写入。
 
 该优化是写入路径的最大单项收益来源，约占写入总降幅的 75%。
 
@@ -51,9 +57,11 @@ MMR 去重选择循环每轮对已选集合全量重扫求最大相似度（`max
 
 - 开关语义（`src/memos/_kunpeng_opt.py`）：`enabled() = requested() AND is_kunpeng()`，即必须同时满足「显式设置为真值」与「架构为 aarch64/arm64」，二者缺一不可。
 - x86 上 `is_kunpeng()` 恒为 False，即使显式设置该变量也不会启用任何优化，可用作跨平台对照的阴性控制。
-- 开关关闭时四个优化点分别回退各自的原生路径，与 v2.0.33 逐路径一致。
+- 开关关闭时四个优化点分别回退到原生路径。普通写入也会在每个请求内构建校验器。
 
 ## 5. 优化效果
+
+> 下表为历史完整优化版的评测数据。当前补丁在 x86 上始终关闭优化，因此表中 AMD 的优化后耗时不适用于当前补丁的 AMD 对照组。
 
 口径：ms/请求，本地 CPU（`time.thread_time_ns`），已剔除 LLM / Embedding / Qdrant / Neo4j / HTTP 及其后代；48T96G 容器化绑核；写入 56 请求、检索 304 请求。
 
@@ -77,32 +85,35 @@ MMR 去重选择循环每轮对已选集合全量重扫求最大相似度（`max
 
 ## 7. 代码与用例
 
-补丁应用（以 dev_v2.0.33 基线为准）：
+从本仓库 `master` 根目录执行以下命令。将 `MEMOS_SRC` 指向干净的上游 `v2.0.33` 源码目录（对应本仓库基线 `b798c0a7`）。这是累计补丁，已经应用旧版补丁的目录需先恢复到原始基线。
 
 ```bash
-git apply --check patches/MemOS_V2.0.33/kunpeng950-memory-path-optimization.patch   # 预检
-git apply patches/MemOS_V2.0.33/kunpeng950-memory-path-optimization.patch
+export MEMOS_SRC=/path/to/MemOS
+PATCH_DIR="$PWD/patches/MemOS_V2.0.33"
+PATCH="$PATCH_DIR/kunpeng950-memory-path-optimization.patch"
+(cd "$PATCH_DIR" && sha256sum -c SHA256SUMS) &&
+    git -C "$MEMOS_SRC" apply --check "$PATCH" &&
+    git -C "$MEMOS_SRC" apply "$PATCH"
 ```
 
-覆盖用例（52 个：新增 48 / 存量 4，随补丁交付）：
+下列 5 个文件共覆盖 56 个测试用例，其中新增 52 个，原有 4 个。
 
 | 文件 | 覆盖 |
 |---|---|
 | `tests/test_kunpeng_opt.py` | 开关语义：默认关、双条件、x86 阴性对照、架构判定、真值解析 |
-| `tests/api/test_add_handler.py` | 校验器门控：关闭时每请求重建、开启时复用模块级校验器 |
+| `tests/api/test_add_handler.py` | 普通写入和反馈写入的校验器构建次数、模块级复用、反馈校验器构建失败时的回退 |
 | `tests/api/test_search_handler_mmr.py` | MMR 门控：开/关两路径与参考实现一致、重文本比对路径 |
 | `tests/memories/textual/test_deferred_candidate.py` | 候选延迟物化：开启时仅物化幸存者、关闭时全量物化 |
 | `tests/memories/textual/test_tree_searcher.py` | relativity 门控：浅拷贝快路径与整表重建输出一致、类型升级路径、开/关等价 |
 
-运行：
+在已安装测试依赖的源码目录中执行以下命令。
 
 ```bash
-PYTHONPATH=src python3 -m pytest \
+cd "$MEMOS_SRC" && PYTHONPATH=src python3 -m pytest \
     tests/test_kunpeng_opt.py tests/api/test_add_handler.py \
     tests/api/test_search_handler_mmr.py \
     tests/memories/textual/test_deferred_candidate.py \
     tests/memories/textual/test_tree_searcher.py -q
-# => 52 passed
 ```
 
 ## 8. 相关材料

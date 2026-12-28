@@ -52,7 +52,7 @@ index 0000000..6678b84
 +    """Master gate: require both the ARM64 architecture and an explicit opt-in."""
 +    return requested() and is_kunpeng()
 diff --git a/src/memos/api/handlers/add_handler.py b/src/memos/api/handlers/add_handler.py
-index 4240545..5819b21 100644
+index 4240545..e3a8715 100644
 --- a/src/memos/api/handlers/add_handler.py
 +++ b/src/memos/api/handlers/add_handler.py
 @@ -7,6 +7,7 @@ using dependency injection for better modularity and testability.
@@ -86,26 +86,38 @@ index 4240545..5819b21 100644
 -        @validate_call
 -        def _check_messages(messages: MessageList) -> None:
 -            pass
--
-         if add_req.is_feedback:
-             try:
++        try:
++            if _kunpeng_opt.enabled():
++                check_messages = _check_messages
++            else:
++                # v2.0.33 built the schema before checking is_feedback on every
++                # add. Preserve that behavior when the optimization is disabled.
++                @validate_call
++                def _check_messages_local(messages: MessageList) -> None:
++                    pass
++
++                check_messages = _check_messages_local
+ 
+-        if add_req.is_feedback:
+-            try:
++            if add_req.is_feedback:
                  messages = add_req.messages
 -                _check_messages(messages)
-+                if _kunpeng_opt.enabled():
-+                    # Switch on: reuse the module-level validator
-+                    # built once at import; no per-request schema rebuild.
-+                    _check_messages(messages)
-+                else:
-+                    # Switch off: rebuild the validator per request
-+                    # (original behavior). AMD/x86 always take this path.
-+                    @validate_call
-+                    def _check_messages_local(messages: MessageList) -> None:
-+                        pass
-+
-+                    _check_messages_local(messages)
++                check_messages(messages)
  
                  chat_history = add_req.chat_history if add_req.chat_history else []
                  concatenate_chat = chat_history + messages
+@@ -103,8 +120,8 @@ class AddHandler(BaseHandler):
+                     message="Memory feedback successfully",
+                     data=[process_record],
+                 )
+-            except Exception as e:
+-                self.logger.warning(f"[ADDFeedbackHandler] Running error: {e}")
++        except Exception as e:
++            self.logger.warning("[ADDFeedbackHandler] Running error: %s", e)
+ 
+         results = cube_view.add_memories(add_req)
+ 
 diff --git a/src/memos/api/handlers/search_handler.py b/src/memos/api/handlers/search_handler.py
 index 363e0b2..60d6b43 100644
 --- a/src/memos/api/handlers/search_handler.py
@@ -789,10 +801,10 @@ index 5c9cce7..e04f7ee 100644
      @timed
 diff --git a/tests/api/test_add_handler.py b/tests/api/test_add_handler.py
 new file mode 100644
-index 0000000..924a185
+index 0000000..276051a
 --- /dev/null
 +++ b/tests/api/test_add_handler.py
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,226 @@
 +"""Unit tests for the AddHandler message validator and feedback flow.
 +
 +Covers the module-level ``_check_messages`` validator (its pydantic schema is
@@ -960,6 +972,41 @@ index 0000000..924a185
 +
 +        monkeypatch.setattr(add_handler_module, "validate_call", counting)
 +        return build_names
++
++    @pytest.mark.parametrize(
++        "machine,opt,expected_builds",
++        [("x86_64", "1", 2), ("aarch64", "0", 2), ("aarch64", "1", 0)],
++    )
++    def test_regular_add_validator_gate(
++        self, add_handler, monkeypatch, machine, opt, expected_builds
++    ):
++        """The original handler builds the validator even for non-feedback adds."""
++        monkeypatch.setenv("MEMOS_KUNPENG_OPT", opt)
++        monkeypatch.setattr("memos._kunpeng_opt.platform.machine", lambda: machine)
++        build_names = self._count_validator_builds(monkeypatch)
++        add_handler.cube_view.add_memories.return_value = ["added"]
++
++        for _ in range(2):
++            req = APIADDRequest(user_id="u1", messages=VALID_MESSAGES)
++            assert add_handler.handle_add_memories(req).data == ["added"]
++
++        assert len(build_names) == expected_builds
++        assert add_handler.cube_view.add_memories.call_count == 2
++        add_handler.cube_view.feedback_memories.assert_not_called()
++
++    def test_feedback_validator_build_failure_falls_back(self, add_handler, monkeypatch):
++        monkeypatch.setattr("memos._kunpeng_opt.enabled", lambda: False)
++        monkeypatch.setattr(
++            "memos.api.handlers.add_handler.validate_call",
++            MagicMock(side_effect=ValueError("cannot build validator")),
++        )
++        add_handler.cube_view.add_memories.return_value = ["added"]
++
++        response = add_handler.handle_add_memories(self._feedback_req())
++
++        assert response.data == ["added"]
++        add_handler.cube_view.add_memories.assert_called_once()
++        add_handler.cube_view.feedback_memories.assert_not_called()
 +
 +    def test_gate_off_rebuilds_validator_per_request(self, add_handler, monkeypatch):
 +        """Switch off: every feedback add redefines the validator."""
