@@ -75,21 +75,21 @@ class AddHandler(BaseHandler):
 
         cube_view = self._build_cube_view(add_req)
 
-        if add_req.is_feedback:
-            try:
-                messages = add_req.messages
-                if _kunpeng_opt.enabled():
-                    # Switch on: reuse the module-level validator
-                    # built once at import; no per-request schema rebuild.
-                    _check_messages(messages)
-                else:
-                    # Switch off: rebuild the validator per request
-                    # (original behavior). AMD/x86 always take this path.
-                    @validate_call
-                    def _check_messages_local(messages: MessageList) -> None:
-                        pass
+        try:
+            if _kunpeng_opt.enabled():
+                check_messages = _check_messages
+            else:
+                # v2.0.33 built the schema before checking is_feedback on every
+                # add. Preserve that behavior when the optimization is disabled.
+                @validate_call
+                def _check_messages_local(messages: MessageList) -> None:
+                    pass
 
-                    _check_messages_local(messages)
+                check_messages = _check_messages_local
+
+            if add_req.is_feedback:
+                messages = add_req.messages
+                check_messages(messages)
 
                 chat_history = add_req.chat_history if add_req.chat_history else []
                 concatenate_chat = chat_history + messages
@@ -120,8 +120,8 @@ class AddHandler(BaseHandler):
                     message="Memory feedback successfully",
                     data=[process_record],
                 )
-            except Exception as e:
-                self.logger.warning(f"[ADDFeedbackHandler] Running error: {e}")
+        except Exception as e:
+            self.logger.warning("[ADDFeedbackHandler] Running error: %s", e)
 
         results = cube_view.add_memories(add_req)
 
